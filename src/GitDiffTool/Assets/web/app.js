@@ -7,8 +7,8 @@
   try { VIEW = new URLSearchParams(location.search).get('view') || 'all'; } catch (e) { }
   if (VIEW === 'changes' || VIEW === 'diff') document.body.classList.add('view-' + VIEW);
   if (VIEW === 'changes') {
-    var tb = $('tbTitle'); if (tb) tb.textContent = 'GitDiff 更改';
-    var sp = $('sideTitlePrefix'); if (sp) sp.textContent = 'GitDiff 更改';
+    var tb = $('tbTitle'); if (tb) tb.textContent = 'GitDiff';
+    var sp = $('sideTitlePrefix'); if (sp) sp.textContent = 'GitDiff';
   }
 
   var state = {
@@ -759,6 +759,9 @@
   // ---------- 事件绑定 ----------
   $('btnPickRepo').addEventListener('click', function () { post({ type: 'pickRepo' }); });
   $('btnRefresh').addEventListener('click', function () { post({ type: 'refresh' }); });
+  $('btnPull').addEventListener('click', function () { post({ type: 'pull' }); });
+  $('btnPush').addEventListener('click', function () { post({ type: 'push' }); });
+  $('btnSync').addEventListener('click', function () { post({ type: 'sync' }); });
   $('btnCommit').addEventListener('click', doCommit);
   $('btnAi').addEventListener('click', function () { if (!state.aiBusy) post({ type: 'ai' }); });
   $('commitMsg').addEventListener('keydown', function (e) {

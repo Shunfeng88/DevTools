@@ -46,9 +46,22 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 }
 
 .tb-left { display: flex; align-items: baseline; gap: 8px; }
-.tb-title { font-weight: 600; color: #ffffff; font-size: 14px; }
+.tb-title { font-weight: 600; color: #ffffff; font-size: 14px; white-space: nowrap; }
 .tb-dash, .tb-repo { color: var(--muted); }
 .tb-right { display: flex; align-items: center; gap: 6px; }
+.vs-only { display: none; }
+body.view-changes .vs-only { display: inline-flex; }
+body.view-changes #btnPickRepo { display: none; }
+body.view-changes #titlebar {
+  height: auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  row-gap: 4px;
+}
+body.view-changes .tb-left { flex: 1 1 100%; min-width: 0; }
+body.view-changes .tb-left .tb-repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.view-changes .tb-right { flex-wrap: wrap; width: 100%; gap: 4px; }
 
 .branch {
   padding: 2px 10px;

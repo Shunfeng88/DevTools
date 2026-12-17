@@ -139,6 +139,11 @@ internal sealed class GitSession
             case "ai":
                 RunOnMain(OnGenerateMessageAsync);
                 break;
+            case "pull":
+            case "push":
+            case "sync":
+                RunOnMain(() => OnRemoteOpAsync(type));
+                break;
         }
     }
 
@@ -865,6 +870,47 @@ internal sealed class GitSession
     }
 
     // ---------- 逐块操作 ----------
+
+    private async Task OnRemoteOpAsync(string op)
+    {
+        if (_repoRoot == null || _status == null) return;
+        await FlushDirtyDocsAsync();
+        _lastOwnOpUtc = DateTime.UtcNow;
+        try
+        {
+            GitRunResult run;
+            if (op == "pull" || op == "sync")
+            {
+                SendToast("正在拉取…", false);
+                run = await GitService.PullAsync(_repoRoot);
+                _lastOwnOpUtc = DateTime.UtcNow;
+                if (!run.Success)
+                {
+                    SendToast("拉取失败：" + Shorten(run.CombinedOutput, 400), true);
+                    await RefreshAsync(null);
+                    return;
+                }
+            }
+            if (op == "push" || op == "sync")
+            {
+                SendToast("正在推送…", false);
+                run = await GitService.PushAsync(_repoRoot);
+                _lastOwnOpUtc = DateTime.UtcNow;
+                if (!run.Success)
+                {
+                    SendToast("推送失败：" + Shorten(run.CombinedOutput, 400), true);
+                    await RefreshAsync(null);
+                    return;
+                }
+            }
+            await RefreshAsync(op == "pull" ? "拉取完成" : (op == "push" ? "推送完成" : "同步完成"));
+        }
+        catch (Exception ex)
+        {
+            GitDiffToolPackage.Log("OnRemoteOp failed: " + ex);
+            SendToast("操作失败：" + ex.Message, true);
+        }
+    }
 
     private async Task OnHunkOpAsync(string type, string path, int hunkIndex)
     {

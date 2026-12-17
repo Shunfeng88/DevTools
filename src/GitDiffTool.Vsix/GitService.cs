@@ -124,6 +124,16 @@ internal static class GitService
         return RunAsync(repoRoot, "restore", "--worktree", "--", path);
     }
 
+    public static Task<GitRunResult> PullAsync(string repoRoot)
+    {
+        return RunAsync(repoRoot, "pull", "--no-edit");
+    }
+
+    public static Task<GitRunResult> PushAsync(string repoRoot)
+    {
+        return RunAsync(repoRoot, "push");
+    }
+
     public static async Task<GitRunResult> CommitAsync(string repoRoot, string message)
     {
         var tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gitdiff-msg-" + Guid.NewGuid().ToString("N") + ".txt");
