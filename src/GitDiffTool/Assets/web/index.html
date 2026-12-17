@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>GitDiffTool</title>
+<style>html, body { background: #1e1e1e; margin: 0; }</style>
+<link rel="stylesheet" href="vs/editor/editor.main.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <div class="tb-left">
+      <span id="tbTitle" class="tb-title">Git 更改</span>
+      <span class="tb-dash">-</span>
+      <span id="repoName" class="tb-repo">未选择仓库</span>
+    </div>
+    <div class="tb-right">
+      <span id="branchChip" class="branch" title="当前分支">—</span>
+      <button id="btnRefresh" class="btn ghost" title="刷新文件列表">刷新</button>
+      <button id="btnPickRepo" class="btn ghost">选择仓库…</button>
+    </div>
+  </header>
+  <div id="body">
+    <aside id="sidebar">
+      <div class="side-head">
+        <div class="side-title"><span id="sideTitlePrefix">Git 更改</span> - <span id="sideRepo">—</span></div>
+        <div class="side-branch">
+          <svg class="branch-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="12.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="5.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-7 1.8-7 3.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span id="sideBranch">—</span>
+        </div>
+      </div>
+      <div class="commit-box">
+        <textarea id="commitMsg" spellcheck="false" placeholder="输入提交信息（必填），Ctrl+Enter 提交"></textarea>
+        <div class="commit-actions">
+          <button id="btnCommit" class="btn primary">全部提交</button>
+          <button id="btnAi" class="btn">AI 写日志</button>
+        </div>
+      </div>
+      <div id="changesPane">
+        <div id="fileTree" class="tree-root"></div>
+      </div>
+    </aside>
+    <main id="diffPane">
+      <div id="diffTabBar" class="hidden">
+        <div class="tab active"><span id="diffTabText">差异</span></div>
+      </div>
+      <div id="diffToolbar">
+        <div class="dt-group">
+          <button id="btnPrevDiff" class="icon-btn nav-btn" title="上一处更改">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M8 13.2V2.8M3.8 7L8 2.8 12.2 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btnNextDiff" class="icon-btn nav-btn" title="下一处更改">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M8 2.8v10.4M3.8 9L8 13.2 12.2 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span id="changeSummary" class="summary">—</span>
+          <span id="statMinus" class="stat minus"></span>
+          <span id="statPlus" class="stat plus"></span>
+        </div>
+        <div class="dt-group right">
+          <button id="btnHunks" class="btn ghost" title="块摘要列表">摘要</button>
+          <button id="btnGotoFile" class="btn ghost" title="在编辑器中打开源文件">转到源文件</button>
+          <button id="btnInline" class="btn ghost" title="切换并排/行内显示">行内</button>
+          <button id="btnStageFile" class="btn">全部暂存</button>
+          <button id="btnDiscardFile" class="btn">全部撤消</button>
+          <button id="btnUnstageFile" class="btn">取消暂存</button>
+        </div>
+      </div>
+      <div id="paneHeaders">
+        <div class="pane-head">
+          <div class="ph-line"><span id="leftLang" class="ph-lang"></span><span id="leftName" class="ph-name"></span><span id="leftTag" class="ph-tag"></span></div>
+          <div id="leftCrumb" class="ph-crumb"></div>
+        </div>
+        <div class="pane-head">
+          <div class="ph-line"><span id="rightLang" class="ph-lang"></span><span id="rightName" class="ph-name"></span><span id="rightTag" class="ph-tag"></span></div>
+          <div id="rightCrumb" class="ph-crumb"></div>
+        </div>
+      </div>
+      <div id="editorWrap">
+        <div id="editor"></div>
+        <div id="placeholder" class="placeholder"></div>
+        <div id="hunkPanel" class="hunk-panel hidden">
+          <div class="hunk-panel-head">块摘要 <span id="hunkCount" class="hunk-count"></span></div>
+          <div id="hunkList" class="hunk-list"></div>
+        </div>
+      </div>
+      <div id="statusbar">
+        <span id="sbLeft">就绪</span>
+        <span class="sb-right">
+          <span id="sbDirty" class="sb-dirty"></span>
+          <span id="sbPos"></span>
+          <span>空格: 4</span>
+          <span>LF</span>
+          <span>UTF-8</span>
+          <span>100%</span>
+        </span>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><span id="modalTitle"></span><button id="modalClose" class="icon-btn">×</button></div>
+      <pre id="modalBody" class="modal-body"></pre>
+    </div>
+  </div>
+  <div id="confirmModal" class="modal hidden">
+    <div class="modal-box confirm-box">
+      <div class="modal-head"><span id="confirmTitle">确认</span></div>
+      <div id="confirmBody" class="confirm-body"></div>
+      <div class="confirm-actions">
+        <button id="confirmOk" class="btn primary">确定</button>
+        <button id="confirmCancel" class="btn">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="vs/loader.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

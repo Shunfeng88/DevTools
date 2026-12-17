@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+
+  <Commands package="guidGitDiffToolPackage">
+    <Groups>
+      <Group guid="guidGitDiffToolCmdSet" id="GitDiffToolMenuGroup" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_TOOLS" />
+      </Group>
+    </Groups>
+    <Buttons>
+      <Button guid="guidGitDiffToolCmdSet" id="ShowGitDiffToolWindowCommand" priority="0x0100" type="Button">
+        <Parent guid="guidGitDiffToolCmdSet" id="GitDiffToolMenuGroup" />
+        <Strings>
+          <ButtonText>GitDiffTool</ButtonText>
+          <CommandName>GitDiffTool.ShowWindow</CommandName>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <Symbols>
+    <GuidSymbol name="guidGitDiffToolPackage" value="{b7a3c9e2-4f6d-4c1a-9e2b-8d5f1a7c3e60}" />
+    <GuidSymbol name="guidGitDiffToolCmdSet" value="{f2c5e8a1-3b7d-4c9e-8a2f-1d6b9c4e7a50}">
+      <IDSymbol name="GitDiffToolMenuGroup" value="0x1020" />
+      <IDSymbol name="ShowGitDiffToolWindowCommand" value="0x0100" />
+    </GuidSymbol>
+  </Symbols>
+
+</CommandTable>
