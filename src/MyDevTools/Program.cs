@@ -31,6 +31,7 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetDefaultFont(Theme.UiFont);
+        Application.AddMessageFilter(new MouseWheelRedirector());
 
         var form = new MainForm();
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);

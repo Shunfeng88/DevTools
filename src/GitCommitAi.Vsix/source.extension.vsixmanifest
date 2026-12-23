@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="GitDiffTool.Vsix.9f3c2a71-5d8e-4b6f-a1c2-3e7d9b4f6a80" Version="1.1.0" Language="zh-CN" Publisher="chengsf" />
-    <DisplayName>GitDiffTool</DisplayName>
-    <Description>在 Visual Studio 内嵌的 Git 差异查看工具（Monaco diff）</Description>
+    <Identity Id="GitCommitAi.2f6c8a1d-4e7b-4c9a-b3d5-8e1f6a2c9d74" Version="1.0.3" Language="zh-CN" Publisher="chengsf" />
+    <DisplayName>Git 提交日志 AI</DisplayName>
+    <Description>在 Visual Studio 的 Git 更改页添加「AI写日志」按钮，根据暂存区改动生成提交日志并填入提交消息框</Description>
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0,19.0)">

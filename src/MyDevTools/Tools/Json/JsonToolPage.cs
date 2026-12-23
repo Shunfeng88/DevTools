@@ -161,6 +161,18 @@ public sealed class JsonToolPage : IToolPage
                 ShowFindBar();
                 return true;
             }
+            if (keyData == Keys.F3 || keyData == (Keys.Shift | Keys.F3))
+            {
+                if (_findBar.Visible && _findQuery.Length > 0)
+                {
+                    RunFind((keyData & Keys.Shift) == 0);
+                }
+                else
+                {
+                    ShowFindBar();
+                }
+                return true;
+            }
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
@@ -382,8 +394,96 @@ public sealed class JsonToolPage : IToolPage
             {
                 var line = (ex.LineNumber ?? 0) + 1;
                 var column = (ex.BytePositionInLine ?? 0) + 1;
+                if (indented)
+                {
+                    _pendingText = FormatLenient(text);
+                    _tree.Nodes.Clear();
+                    SwitchResultView(false);
+                }
                 SetStatus($"JSON 解析失败：第 {line} 行，第 {column} 列 —— {ex.Message}", true);
             }
+        }
+
+        // 容错格式化：不依赖解析，按括号/逗号/冒号加缩进换行，语法错误时也能看结构
+        private static string FormatLenient(string text)
+        {
+            var sb = new StringBuilder(text.Length * 2);
+            var indent = 0;
+            var inString = false;
+            var escape = false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (inString)
+                {
+                    sb.Append(c);
+                    if (escape)
+                    {
+                        escape = false;
+                    }
+                    else if (c == '\\')
+                    {
+                        escape = true;
+                    }
+                    else if (c == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+                switch (c)
+                {
+                    case '"':
+                        inString = true;
+                        sb.Append(c);
+                        break;
+                    case '{':
+                    case '[':
+                    {
+                        sb.Append(c);
+                        indent++;
+                        var j = i + 1;
+                        while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                        char close = c == '{' ? '}' : ']';
+                        if (j < text.Length && text[j] == close)
+                        {
+                            sb.Append(close);
+                            i = j;
+                            indent--;
+                        }
+                        else
+                        {
+                            AppendNewLine(sb, indent);
+                        }
+                        break;
+                    }
+                    case '}':
+                    case ']':
+                        indent = Math.Max(0, indent - 1);
+                        AppendNewLine(sb, indent);
+                        sb.Append(c);
+                        break;
+                    case ',':
+                        sb.Append(',');
+                        AppendNewLine(sb, indent);
+                        break;
+                    case ':':
+                        sb.Append(": ");
+                        break;
+                    default:
+                        if (!char.IsWhiteSpace(c))
+                        {
+                            sb.Append(c);
+                        }
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static void AppendNewLine(StringBuilder sb, int indent)
+        {
+            sb.Append("\r\n").Append(' ', indent * 2);
         }
 
         private static string Serialize(JsonElement root, bool indented)

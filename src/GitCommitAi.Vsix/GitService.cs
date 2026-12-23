@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace GitDiffTool.Vsix;
+namespace GitCommitAi.Vsix;
 
 internal sealed class GitFileEntry
 {
@@ -124,6 +124,22 @@ internal static class GitService
         return RunAsync(repoRoot, "restore", "--worktree", "--", path);
     }
 
+    public static Task<GitRunResult> AddPathsAsync(string repoRoot, IEnumerable<string> paths)
+    {
+        var list = new List<string> { "add", "--" };
+        list.AddRange(paths);
+        return RunAsync(repoRoot, list.ToArray());
+    }
+
+    public static Task<GitRunResult> UnstagePathsAsync(string repoRoot, IEnumerable<string> paths, bool hasHead)
+    {
+        var list = new List<string>();
+        if (hasHead) { list.Add("restore"); list.Add("--staged"); list.Add("--"); }
+        else { list.Add("rm"); list.Add("--cached"); list.Add("-q"); list.Add("--"); }
+        list.AddRange(paths);
+        return RunAsync(repoRoot, list.ToArray());
+    }
+
     public static Task<GitRunResult> PullAsync(string repoRoot)
     {
         return RunAsync(repoRoot, "pull", "--no-edit");
@@ -178,15 +194,15 @@ internal static class GitService
     public static Task<GitRunResult> GetFileDiffAsync(string repoRoot, bool staged, string path)
     {
         return staged
-            ? RunAsync(repoRoot, "diff", "--cached", "--no-color", "--no-ext-diff", "-U3", "--", path)
-            : RunAsync(repoRoot, "diff", "--no-color", "--no-ext-diff", "-U3", "--", path);
+            ? RunAsync(repoRoot, "diff", "--cached", "--no-color", "--no-ext-diff", "--ignore-space-at-eol", "-U0", "--", path)
+            : RunAsync(repoRoot, "diff", "--no-color", "--no-ext-diff", "--ignore-space-at-eol", "-U0", "--", path);
     }
 
     public static Task<GitRunResult> ApplyCachedPatchAsync(string repoRoot, string patch, bool reverse)
     {
         return reverse
-            ? RunAsyncWithInput(repoRoot, patch, "apply", "--cached", "--reverse", "--recount", "--whitespace=nowarn")
-            : RunAsyncWithInput(repoRoot, patch, "apply", "--cached", "--recount", "--whitespace=nowarn");
+            ? RunAsyncWithInput(repoRoot, patch, "apply", "--cached", "--reverse", "--unidiff-zero", "--recount", "--whitespace=nowarn")
+            : RunAsyncWithInput(repoRoot, patch, "apply", "--cached", "--unidiff-zero", "--recount", "--whitespace=nowarn");
     }
 
     private static async Task<GitRunResult> RunAsync(string workDir, params string[] args)

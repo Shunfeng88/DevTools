@@ -43,7 +43,9 @@ public sealed class MainForm : Form
         Controls.Add(_nav);
 
         LoadWindowState();
-        ShowPage(0);
+        var savedPage = LoadSelectedPage();
+        if (savedPage > 0) _nav.SelectedIndex = savedPage;
+        else ShowPage(0);
         Shown += (_, _) => FocusCurrentInput();
         FormClosing += (_, _) => SaveBounds();
     }
@@ -108,15 +110,36 @@ public sealed class MainForm : Form
         }
     }
 
+    private static int LoadSelectedPage()
+    {
+        try
+        {
+            if (!File.Exists(StateFile)) return 0;
+            var parts = File.ReadAllText(StateFile).Split(';');
+            if (parts.Length < 6) return 0;
+            var title = parts[5];
+            for (var i = 0; i < ToolCatalog.Pages.Count; i++)
+            {
+                if (ToolCatalog.Pages[i].Title == title) return i;
+            }
+        }
+        catch (Exception)
+        {
+            // 状态文件损坏时回退第一个页面
+        }
+        return 0;
+    }
+
     private void SaveBounds()
     {
         try
         {
             var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             var maximized = WindowState == FormWindowState.Maximized ? "1" : "0";
+            var pageTitle = _currentIndex >= 0 && _currentIndex < ToolCatalog.Pages.Count ? ToolCatalog.Pages[_currentIndex].Title : "";
             var dir = Path.GetDirectoryName(StateFile);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(StateFile, $"{bounds.X};{bounds.Y};{bounds.Width};{bounds.Height};{maximized}");
+            File.WriteAllText(StateFile, $"{bounds.X};{bounds.Y};{bounds.Width};{bounds.Height};{maximized};{pageTitle}");
         }
         catch (Exception)
         {

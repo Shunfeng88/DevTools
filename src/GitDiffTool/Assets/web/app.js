@@ -9,6 +9,9 @@
   if (VIEW === 'changes') {
     var tb = $('tbTitle'); if (tb) tb.textContent = 'GitDiff';
     var sp = $('sideTitlePrefix'); if (sp) sp.textContent = 'GitDiff';
+    var ca = document.querySelector('.commit-actions');
+    var tst = $('toast');
+    if (ca && tst) ca.appendChild(tst);
   }
 
   var state = {
@@ -27,6 +30,19 @@
     dirty: false,
     hunks: [],
     modifiedEditor: null,
+    originalEditor: null,
+    focusSide: 'modified',
+    cursorModifiedLine: 1,
+    cursorOriginalLine: 1,
+    revertButtons: null,
+    revertLineKey: null,
+    contextMenuLine: 0,
+    plainEditor: null,
+    editorFontFamily: null,
+    editorFontSize: 0,
+    editorLineHeight: 0,
+    themeColors: null,
+    themeColorsKey: null,
     editTimer: null,
     collapsed: {} // 折叠状态 key
   };
@@ -212,6 +228,14 @@
         folderIcon.innerHTML = folderIconHtml();
         row.appendChild(folderIcon);
         row.appendChild(el('span', 'folder-name', dname));
+        var folderPath = prefix + dname;
+        var actions = el('span', 'row-actions');
+        if (group === 'staged') {
+          actions.appendChild(iconActionBtn(ICON_MINUS, '取消暂存文件夹', function () { post({ type: 'unstageFolder', path: folderPath }); }));
+        } else {
+          actions.appendChild(iconActionBtn(ICON_PLUS, '暂存文件夹', function () { post({ type: 'stageFolder', path: folderPath }); }));
+        }
+        row.appendChild(actions);
         row.addEventListener('click', function () {
           if (state.collapsed[key]) delete state.collapsed[key];
           else state.collapsed[key] = true;
@@ -261,6 +285,7 @@
 
   // ---------- 差异区域 ----------
   function disposeModels() {
+    if (state.plainEditor) { try { state.plainEditor.setModel(null); } catch (e) { } }
     if (state.originalModel) { try { state.originalModel.dispose(); } catch (e) { } state.originalModel = null; }
     if (state.modifiedModel) { try { state.modifiedModel.dispose(); } catch (e) { } state.modifiedModel = null; }
   }
@@ -275,6 +300,7 @@
   function clearDiffArea(text) {
     state.lastDiff = null;
     state.hunks = [];
+    clearRevertButtons();
     state.editable = false;
     state.dirty = false;
     updateDirtyUi();
@@ -282,6 +308,8 @@
       try { state.diffEditor.setModel(null); } catch (e) { }
     }
     disposeModels();
+    var pe = $('plainEditor');
+    if (pe) pe.style.display = 'none';
     $('placeholder').style.display = 'flex';
     $('placeholder').textContent = text || '';
     $('editor').style.visibility = 'hidden';
@@ -308,11 +336,99 @@
     $('diffTabText').textContent = '差异 - ' + name;
   }
 
+  function ensurePlainEditor() {
+    if (state.plainEditor) return state.plainEditor;
+    var ed = monaco.editor.create($('plainEditor'), {
+      theme: 'vs2026-dark',
+      automaticLayout: true,
+      readOnly: true,
+      bracketPairColorization: { enabled: false },
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      smoothScrolling: true,
+      fontFamily: state.editorFontFamily || 'NSimSun, "新宋体", monospace',
+      fontSize: state.editorFontSize || 13.3333,
+      lineHeight: state.editorLineHeight || 16,
+      glyphMargin: false,
+      lineNumbersMinChars: 3,
+      folding: false,
+      stickyScroll: { enabled: false },
+      contextmenu: true,
+      scrollbar: { verticalScrollbarSize: 14, horizontalScrollbarSize: 12, useShadows: false },
+      fixedOverflowWidgets: true
+    });
+    ed.onDidChangeCursorPosition(function () {
+      var pos = ed.getPosition();
+      if (pos) {
+        state.cursorModifiedLine = pos.lineNumber;
+        state.focusSide = 'modified';
+        $('sbPos').textContent = '行: ' + pos.lineNumber + ', 列: ' + pos.column;
+      }
+    });
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, function () { saveCurrent(); });
+    ed.addCommand(monaco.KeyCode.F12, function () { gotoSourceFile(ed); });
+    ed.onDidFocusEditorText(function () { state.focusSide = 'modified'; });
+    state.plainEditor = ed;
+    return ed;
+  }
+
+  function showPlainFile(msg) {
+    var lang = detectLang(msg.path);
+    var prev = state.lastDiff;
+    var sameDoc = !!(prev && prev.path === msg.path && prev.group === msg.group && prev.newFile && !prev.message);
+    var kept = sameDoc ? captureViewState() : null;
+    if (!sameDoc) {
+      state.focusSide = 'modified';
+      state.cursorModifiedLine = 1;
+      state.cursorOriginalLine = 1;
+    }
+    disposeModels();
+    try { state.diffEditor.setModel(null); } catch (e) { }
+    $('placeholder').style.display = 'none';
+    $('editor').style.visibility = 'hidden';
+    $('plainEditor').style.display = 'block';
+    $('paneHeaders').style.display = 'none';
+    var ed = ensurePlainEditor();
+    state.modifiedModel = monaco.editor.createModel(msg.rightText || '', lang.id);
+    ed.setModel(state.modifiedModel);
+    try { ed.updateOptions({ readOnly: !msg.editable }); } catch (e) { }
+    try { ed.layout(); } catch (e) { }
+    state.hunks = [];
+    state.hunkActions = false;
+    state.editable = !!msg.editable;
+    state.dirty = false;
+    clearRevertButtons();
+    updateDirtyUi();
+    state.jumpPending = false;
+    state.modifiedEditor = ed;
+    state.modifiedModel.onDidChangeContent(function () {
+      if (!state.editable) return;
+      if (!state.dirty) {
+        state.dirty = true;
+        updateDirtyUi();
+        post({ type: 'dirty', path: state.lastDiff ? state.lastDiff.path : null, dirty: true });
+      }
+      scheduleEditNotify();
+    });
+    state.lastDiff = msg;
+    var hp = $('hunkPanel');
+    if (hp) hp.classList.add('hidden');
+    $('sbLeft').textContent = msg.path;
+    renderTree();
+    updateDiffStats();
+    updateToolbar();
+    requestAnimationFrame(function () {
+      try { ed.layout(); } catch (e) { }
+      if (kept) restoreViewState(kept);
+    });
+  }
+
   function onDiff(msg) {
     if (!state.monacoReady) { state.pendingDiff = msg; return; }
     state.selected = { group: msg.group, path: msg.path };
     setHeaders(msg);
     $('diffTabBar').classList.remove('hidden');
+    if (msg.newFile) { showPlainFile(msg); return; }
     if (msg.message) {
       clearDiffArea(msg.message);
       state.lastDiff = msg;
@@ -326,8 +442,15 @@
     var prev = state.lastDiff;
     var sameDoc = !!(prev && prev.path === msg.path && prev.group === msg.group && !prev.message);
     var kept = sameDoc ? captureViewState() : null;
+    if (!sameDoc) {
+      state.focusSide = 'modified';
+      state.cursorModifiedLine = 1;
+      state.cursorOriginalLine = 1;
+    }
     disposeModels();
     try { state.diffEditor.setModel(null); } catch (e) { }
+    var pe = $('plainEditor');
+    if (pe) pe.style.display = 'none';
     state.originalModel = monaco.editor.createModel(msg.leftText || '', lang.id);
     state.modifiedModel = monaco.editor.createModel(msg.rightText || '', lang.id);
     state.hunks = msg.hunks || [];
@@ -339,6 +462,7 @@
       state.diffEditor.updateOptions({ readOnly: !state.editable, originalEditable: false });
     } catch (e) { }
     state.jumpPending = !sameDoc;
+    state.modifiedEditor = state.diffEditor.getModifiedEditor();
     state.diffEditor.setModel({ original: state.originalModel, modified: state.modifiedModel });
     state.modifiedModel.onDidChangeContent(function () {
       if (!state.editable) return;
@@ -357,11 +481,13 @@
     renderTree();
     renderHunkPanel();
     updateDiffStats();
+    updateRevertButtons();
     updateToolbar();
     requestAnimationFrame(function () {
       updateDiffStats();
       try { state.diffEditor.layout(); } catch (e) { }
       if (kept) restoreViewState(kept);
+      schedulePositionRevertButtons();
     });
   }
 
@@ -408,6 +534,14 @@
   function updateDiffStats() {
     var d = state.lastDiff;
     if (!d || d.message) { resetStats(); return; }
+    if (d.newFile) {
+      var text = d.rightText || '';
+      var n = text.length === 0 ? 0 : text.split('\n').length;
+      $('changeSummary').textContent = '新文件（' + n + ' 行）';
+      $('statMinus').textContent = '';
+      $('statPlus').textContent = '';
+      return;
+    }
     var hunks = state.hunks || [];
     var count = hunks.length;
     var added = 0;
@@ -513,7 +647,97 @@
   }
 
   function canNav() {
-    return !!(state.monacoReady && state.lastDiff && !state.lastDiff.message && state.diffEditor);
+    return !!(state.monacoReady && state.lastDiff && !state.lastDiff.message && !state.lastDiff.newFile && state.diffEditor);
+  }
+
+  function clearRevertButtons() {
+    state.revertButtons = null;
+    if (state.revertLineKey) state.revertLineKey.set(false);
+    var ov = $('revertOverlay');
+    if (ov) ov.innerHTML = '';
+  }
+
+  function revertLineAt(line) {
+    if (!state.lastDiff || state.lastDiff.group !== 'unstaged' || state.lastDiff.newFile || state.lastDiff.message) return;
+    if (!line || line < 1) return;
+    var hunks = state.hunks || [];
+    var inHunk = false;
+    for (var i = 0; i < hunks.length; i++) {
+      if (line > hunks[i].newStart && line <= hunks[i].newEnd) { inHunk = true; break; }
+    }
+    if (!inHunk) { showToast('该行不是改动行', true); return; }
+    confirmDialog('确定撤销此行更改吗？', '撤销更改').then(function (ok) {
+      if (ok && state.lastDiff) post({ type: 'discardLine', path: state.lastDiff.path, line: line });
+    });
+  }
+
+  function updateRevertButtons() {
+    clearRevertButtons();
+    var ed = state.modifiedEditor;
+    if (!ed || ed === state.plainEditor) return;
+    if (!state.lastDiff || state.lastDiff.group !== 'unstaged' || state.lastDiff.newFile || state.lastDiff.message) return;
+    var hunks = state.hunks || [];
+    if (!hunks.length) return;
+    var ov = $('revertOverlay');
+    if (!ov) return;
+    if (state.revertLineKey) state.revertLineKey.set(true);
+    var list = [];
+    for (var i = 0; i < hunks.length; i++) {
+      var h = hunks[i];
+      if (h.newEnd <= h.newStart) continue;
+      (function (line, hunkIndex, isBlock) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'revert-line-btn';
+        btn.innerHTML = ICON_UNDO;
+        btn.title = isBlock ? '撤销此块更改' : '撤销此行更改';
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          confirmDialog(isBlock ? '确定撤销此块更改吗？' : '确定撤销此行更改吗？', '撤销更改').then(function (ok) {
+            if (ok && state.lastDiff) post({ type: 'discardHunk', path: state.lastDiff.path, hunkIndex: hunkIndex });
+          });
+        });
+        ov.appendChild(btn);
+        list.push({ line: line, el: btn });
+      })(h.newStart + 1, i, (h.newEnd - h.newStart) > 1);
+    }
+    state.revertButtons = list;
+    positionRevertButtons();
+  }
+
+  var revertPosPending = false;
+  function schedulePositionRevertButtons() {
+    if (revertPosPending) return;
+    revertPosPending = true;
+    requestAnimationFrame(function () { revertPosPending = false; positionRevertButtons(); });
+  }
+
+  function positionRevertButtons() {
+    var list = state.revertButtons;
+    if (!list || !list.length) return;
+    var ed = state.modifiedEditor;
+    if (!ed) return;
+    var dom = ed.getDomNode();
+    if (!dom) return;
+    var wrap = $('editorWrap');
+    if (!wrap) return;
+    var wr = wrap.getBoundingClientRect();
+    var er = dom.getBoundingClientRect();
+    if (er.width <= 0 || er.height <= 0) return;
+    var scrollTop = ed.getScrollTop();
+    var layout = ed.getLayoutInfo();
+    var lineH = ed.getOption(monaco.editor.EditorOption.lineHeight) || 16;
+    var btnH = 18;
+    var right = er.right - wr.left - 34;
+    var topBase = er.top - wr.top;
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      var y = ed.getTopForLineNumber(b.line) - scrollTop;
+      if (y < 0 || y > layout.height - lineH) { b.el.style.display = 'none'; continue; }
+      b.el.style.display = 'block';
+      b.el.style.left = (right - 20) + 'px';
+      b.el.style.top = (topBase + y + Math.max(0, (lineH - btnH) / 2)) + 'px';
+    }
   }
 
   function updateToolbar() {
@@ -528,7 +752,7 @@
     $('btnNextDiff').disabled = !nav;
     $('btnInline').disabled = !nav;
     $('btnHunks').disabled = !nav;
-    $('btnGotoFile').disabled = !nav;
+    $('btnGotoFile').disabled = !(matched && state.lastDiff && !state.lastDiff.message);
   }
 
   function updateCommitState() {
@@ -608,6 +832,8 @@
       case 'status': onStatus(data); break;
       case 'diff': onDiff(data); break;
       case 'toast': showToast(data.text, data.error); break;
+      case 'font': applyEditorFont(data.family, data.size); break;
+      case 'theme': applyThemeColors(data.colors); break;
       case 'aiBusy': setAiBusy(!!data.busy); break;
       case 'setCommitMessage': setCommitMessage(data.text); break;
       case 'commitResult': onCommitResult(data); break;
@@ -624,6 +850,38 @@
     }
   }
 
+  function applyCodeFontFace(name) {
+    var st = document.getElementById('gitdiff-code-font');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'gitdiff-code-font';
+      document.head.appendChild(st);
+    }
+    var esc = String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    st.textContent = '@font-face{font-family:"GitDiffCode";src:local("' + esc + '");unicode-range:U+0-9F,U+A1-10FFFF;}@font-face{font-family:"GitDiffCode";src:local("Consolas");unicode-range:U+A0;}';
+    return '"GitDiffCode", "' + esc + '", Consolas, monospace';
+  }
+
+  function applyEditorFont(family, sizePt) {
+    var name = String(family || '').replace(/^["']|["']$/g, '').trim();
+    var pt = parseFloat(sizePt);
+    if (!name || !(pt > 0)) return;
+    var fam = applyCodeFontFace(name);
+    var px = Math.round(pt * 96 / 72 * 100) / 100;
+    var lh = Math.round(pt * 96 / 72 * 1.2);
+    if (state.editorFontFamily === fam && state.editorFontSize === px && state.editorLineHeight === lh) return;
+    state.editorFontFamily = fam;
+    state.editorFontSize = px;
+    state.editorLineHeight = lh;
+    var opts = { fontFamily: fam, fontSize: px, lineHeight: lh };
+    if (state.diffEditor) {
+      try { state.diffEditor.updateOptions(opts); } catch (e) { }
+      try { state.diffEditor.getModifiedEditor().updateOptions(opts); } catch (e) { }
+      try { state.diffEditor.getOriginalEditor().updateOptions(opts); } catch (e) { }
+    }
+    if (state.plainEditor) { try { state.plainEditor.updateOptions(opts); } catch (e) { } }
+  }
+
   // ---------- toast / modal ----------
   var toastTimer = null;
   function showToast(text, error) {
@@ -632,6 +890,7 @@
     t.title = text || '';
     t.className = 'toast show' + (error ? ' error' : '');
     clearTimeout(toastTimer);
+    if (/^正在/.test(text || '')) return;
     toastTimer = setTimeout(function () { t.className = 'toast' + (error ? ' error' : ''); }, error ? 4500 : 2600);
   }
 
@@ -669,20 +928,63 @@
   }
 
   function toggleInline() {
+    if (state.lastDiff && state.lastDiff.newFile) return;
     state.sideBySide = !state.sideBySide;
     if (state.diffEditor) state.diffEditor.updateOptions({ renderSideBySide: state.sideBySide });
     $('btnInline').textContent = state.sideBySide ? '行内' : '并排';
     var hasDiff = state.lastDiff && $('placeholder').style.display === 'none';
     $('paneHeaders').style.display = (state.sideBySide && hasDiff) ? 'flex' : 'none';
     if (state.sideBySide && state.lastDiff && state.lastDiff.message) $('paneHeaders').style.display = 'flex';
+    schedulePositionRevertButtons();
   }
 
   // ---------- Monaco ----------
-  function initMonaco() {
-    monaco.editor.defineTheme('vs2026-dark', {
+  var DEFAULT_THEME_COLORS = {
+    plain: '#DCDCDC', keyword: '#569CD6', comment: '#57A64A', string: '#D69D85', escape: '#FFD68F',
+    number: '#B5CEA8', operator: '#B4B4B4', type: '#4EC9B0', method: '#DCDCAA', local: '#9CDCFE',
+    parameter: '#9CDCFE', 'class': '#4EC9B0', enum: '#B8D7A3', struct: '#86C691',
+    property: '#DCDCDC', field: '#DCDCDC', 'namespace': '#DCDCDC', preproc: '#9B9B9B', xmldoc: '#57A64A'
+  };
+
+  function buildThemeRules() {
+    var c = {};
+    var k;
+    for (k in DEFAULT_THEME_COLORS) c[k] = DEFAULT_THEME_COLORS[k];
+    if (state.themeColors) {
+      for (k in state.themeColors) { if (state.themeColors[k]) c[k] = state.themeColors[k]; }
+    }
+    var rules = [];
+    function add(tokens, color) {
+      if (!color) return;
+      var fg = String(color).replace('#', '');
+      for (var i = 0; i < tokens.length; i++) rules.push({ token: tokens[i], foreground: fg });
+    }
+    add(['comment', 'xmldoc'], c.comment);
+    add(['keyword'], c.keyword);
+    add(['string'], c.string);
+    add(['string.escape', 'string.escape.invalid'], c.escape || c.string);
+    add(['number', 'number.float', 'number.hex'], c.number);
+    add(['operator', 'delimiter'], c.operator);
+    add(['identifier', 'namespace'], c.plain);
+    add(['type'], c.type);
+    add(['method'], c.method);
+    add(['local'], c.local);
+    add(['parameter'], c.parameter);
+    add(['class'], c['class']);
+    add(['enum'], c.enum);
+    add(['struct'], c.struct);
+    add(['property'], c.property);
+    add(['field'], c.field);
+    add(['preprocessor'], c.preproc);
+    return rules;
+  }
+
+  function buildEditorTheme() {
+    return {
       base: 'vs-dark',
       inherit: true,
-      rules: [],
+      semanticHighlighting: true,
+      rules: buildThemeRules(),
       colors: {
         'editor.background': '#1e1e1e',
         'editor.foreground': '#dcdcdc',
@@ -707,7 +1009,116 @@
         'diffEditorOverview.insertedForeground': '#3fb950cc',
         'diffEditorOverview.removedForeground': '#f14c4ccc'
       }
+    };
+  }
+
+  function defineEditorTheme() {
+    monaco.editor.defineTheme('vs2026-dark', buildEditorTheme());
+  }
+
+  function applyThemeColors(colors) {
+    if (!colors) return;
+    var key = JSON.stringify(colors);
+    if (state.themeColorsKey === key) return;
+    state.themeColorsKey = key;
+    state.themeColors = colors;
+    try {
+      defineEditorTheme();
+      monaco.editor.setTheme('vs2026-dark');
+    } catch (e) { }
+  }
+
+  var SEM_TOKEN_TYPES = ['method', 'local', 'parameter', 'class', 'enum', 'struct', 'type', 'property', 'field', 'namespace'];
+  var SEM_TOKEN_INDEX = {};
+  for (var sti = 0; sti < SEM_TOKEN_TYPES.length; sti++) SEM_TOKEN_INDEX[SEM_TOKEN_TYPES[sti]] = sti;
+  var CS_KEYWORDS = {};
+  (function () {
+    var words = ('abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while var async await dynamic get set add remove partial where yield nameof when').split(' ');
+    for (var i = 0; i < words.length; i++) CS_KEYWORDS[words[i]] = true;
+  })();
+  var semRegistered = false;
+
+  function registerCSharpSemanticTokens() {
+    if (semRegistered || !monaco.languages.registerDocumentSemanticTokensProvider) return;
+    semRegistered = true;
+    monaco.languages.registerDocumentSemanticTokensProvider('csharp', {
+      getLegend: function () { return { tokenTypes: SEM_TOKEN_TYPES, tokenModifiers: [] }; },
+      provideDocumentSemanticTokens: function (model) {
+        try {
+          var text = model.getValue();
+          if (!text || text.length > 2000000) return null;
+          return { data: computeCSharpSemanticTokens(text) };
+        } catch (e) {
+          return null;
+        }
+      },
+      releaseDocumentSemanticTokens: function () { }
     });
+  }
+
+  function computeCSharpSemanticTokens(text) {
+    var lineStarts = [0];
+    for (var i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) lineStarts.push(i + 1);
+    }
+    function posOf(idx) {
+      var lo = 0, hi = lineStarts.length - 1;
+      while (lo < hi) {
+        var mid = (lo + hi + 1) >> 1;
+        if (lineStarts[mid] <= idx) lo = mid; else hi = mid - 1;
+      }
+      return [lo, idx - lineStarts[lo]];
+    }
+    function prevNonWs(idx) {
+      while (idx >= 0) {
+        var c = text.charCodeAt(idx);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 10) return text.charAt(idx);
+        idx--;
+      }
+      return '';
+    }
+    function nextNonWs(idx) {
+      while (idx < text.length) {
+        var c = text.charCodeAt(idx);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 10) return text.charAt(idx);
+        idx++;
+      }
+      return '';
+    }
+    var re = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|@"(?:[^"]|"")*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[A-Za-z_][A-Za-z0-9_]*/g;
+    var out = [];
+    var prevLine = 0, prevCol = 0, hasPrev = false;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var word = m[0];
+      var ch0 = word.charAt(0);
+      if (ch0 === '/' || ch0 === '"' || ch0 === '\'' || ch0 === '@') continue;
+      if (CS_KEYWORDS[word]) continue;
+      var prev = prevNonWs(m.index - 1);
+      var next = nextNonWs(m.index + word.length);
+      var type;
+      if (prev === '.') {
+        type = next === '(' ? 'method' : 'property';
+      } else if (next === '(') {
+        type = (ch0 >= 'A' && ch0 <= 'Z') ? 'class' : 'method';
+      } else if (ch0 >= 'A' && ch0 <= 'Z') {
+        type = 'class';
+      } else {
+        type = 'local';
+      }
+      var p = posOf(m.index);
+      var line = p[0], col = p[1];
+      var dLine = hasPrev ? line - prevLine : line;
+      var dCol = (hasPrev && dLine === 0) ? col - prevCol : col;
+      out.push(dLine, dCol, word.length, SEM_TOKEN_INDEX[type], 0);
+      prevLine = line; prevCol = col; hasPrev = true;
+    }
+    return new Uint32Array(out);
+  }
+
+  function initMonaco() {
+    defineEditorTheme();
+    registerCSharpSemanticTokens();
     state.diffEditor = monaco.editor.createDiffEditor($('editor'), {
       theme: 'vs2026-dark',
       automaticLayout: true,
@@ -716,15 +1127,16 @@
       renderSideBySide: true,
       renderOverviewRuler: true,
       renderIndicators: true,
+      bracketPairColorization: { enabled: false },
       diffAlgorithm: 'advanced',
-      ignoreTrimWhitespace: false,
+      ignoreTrimWhitespace: true,
       diffWordWrap: 'off',
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       smoothScrolling: true,
-      fontFamily: 'Consolas, "Microsoft YaHei UI", monospace',
-      fontSize: 13,
-      lineHeight: 20,
+      fontFamily: state.editorFontFamily || 'NSimSun, "新宋体", monospace',
+      fontSize: state.editorFontSize || 13.3333,
+      lineHeight: state.editorLineHeight || 16,
       glyphMargin: false,
       lineNumbersMinChars: 3,
       folding: false,
@@ -743,11 +1155,50 @@
     });
     var modified = state.diffEditor.getModifiedEditor();
     state.modifiedEditor = modified;
+    modified.onDidScrollChange(function () { schedulePositionRevertButtons(); });
+    modified.onDidLayoutChange(function () { schedulePositionRevertButtons(); });
     modified.onDidChangeCursorPosition(function () {
       var pos = modified.getPosition();
-      if (pos) $('sbPos').textContent = '行: ' + pos.lineNumber + ', 列: ' + pos.column;
+      if (pos) {
+        state.cursorModifiedLine = pos.lineNumber;
+        state.focusSide = 'modified';
+        $('sbPos').textContent = '行: ' + pos.lineNumber + ', 列: ' + pos.column;
+      }
     });
     modified.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, function () { saveCurrent(); });
+    modified.addCommand(monaco.KeyCode.F12, function () { gotoSourceFile(modified); });
+    modified.onContextMenu(function (e) {
+      var t = (e && e.target) || (e && e.event && e.event.target);
+      var p = t && t.position;
+      state.contextMenuLine = p ? p.lineNumber : 0;
+    });
+    state.revertLineKey = (typeof modified.createContextKey === 'function')
+      ? modified.createContextKey('gitdiffRevertLine', false)
+      : null;
+    modified.addAction({
+      id: 'gitdiff-revert-line',
+      label: '撤销此行更改',
+      precondition: 'gitdiffRevertLine',
+      contextMenuGroupId: '1_modification',
+      contextMenuOrder: 0.05,
+      run: function (ed) {
+        var line = state.contextMenuLine || (ed.getPosition() ? ed.getPosition().lineNumber : 0);
+        state.contextMenuLine = 0;
+        revertLineAt(line);
+      }
+    });
+    var original = state.diffEditor.getOriginalEditor();
+    state.originalEditor = original;
+    modified.onDidFocusEditorText(function () { state.focusSide = 'modified'; });
+    original.onDidFocusEditorText(function () { state.focusSide = 'original'; });
+    original.onDidChangeCursorPosition(function () {
+      var pos = original.getPosition();
+      if (pos) {
+        state.cursorOriginalLine = pos.lineNumber;
+        state.focusSide = 'original';
+      }
+    });
+    original.addCommand(monaco.KeyCode.F12, function () { gotoSourceFile(original); });
     state.monacoReady = true;
     if (state.pendingDiff) {
       var d = state.pendingDiff;
@@ -784,14 +1235,49 @@
     if (p) p.classList.toggle('hidden');
   });
   $('btnGotoFile').addEventListener('click', function () {
-    if (!state.lastDiff) return;
+    var ed = (state.focusSide === 'original' && state.originalEditor) ? state.originalEditor : state.modifiedEditor;
+    gotoSourceFile(ed);
+  });
+
+  function mapOldLineToNew(line) {
+    var hunks = state.hunks || [];
+    var delta = 0;
+    for (var i = 0; i < hunks.length; i++) {
+      var h = hunks[i];
+      if (line >= h.oldEnd) {
+        delta += (h.newEnd - h.newStart) - (h.oldEnd - h.oldStart);
+        continue;
+      }
+      if (line >= h.oldStart) {
+        if (h.oldEnd <= h.oldStart) return h.newStart + 1;
+        var off = line - h.oldStart;
+        var len = h.newEnd - h.newStart;
+        if (off >= len) off = Math.max(0, len - 1);
+        return h.newStart + off + 1;
+      }
+      break;
+    }
+    return line + delta;
+  }
+
+  function gotoSourceFile(ed) {
+    if (!state.lastDiff || state.lastDiff.message) return;
+    var isOriginal = !!(ed && ed === state.originalEditor);
     var line = 1;
     try {
-      var pos = state.modifiedEditor ? state.modifiedEditor.getPosition() : null;
+      var pos = ed ? ed.getPosition() : null;
       if (pos) line = pos.lineNumber;
     } catch (e) { }
+    var tracked = isOriginal ? state.cursorOriginalLine : state.cursorModifiedLine;
+    if (line <= 1 && tracked > 1) line = tracked;
+    if (line <= 1 && state.hunks && state.hunks.length > 0) {
+      line = state.hunks[0].newStart + 1;
+      if (isOriginal) line = mapOldLineToNew(state.hunks[0].oldStart + 1);
+    } else if (isOriginal) {
+      line = mapOldLineToNew(line);
+    }
     post({ type: 'gotoFile', path: state.lastDiff.path, line: line });
-  });
+  }
   $('confirmOk').addEventListener('click', function () { closeConfirm(true); });
   $('confirmCancel').addEventListener('click', function () { closeConfirm(false); });
   $('modalClose').addEventListener('click', hideModal);
@@ -800,6 +1286,7 @@
   autoResizeCommitBox();
 
   if (webview) webview.addEventListener('message', function (ev) { handleHostMessage(ev.data); });
+  window.addEventListener('resize', function () { schedulePositionRevertButtons(); });
 
   // ---------- 启动 ----------
   window.MonacoEnvironment = {

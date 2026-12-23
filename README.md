@@ -6,7 +6,7 @@
 |---|---|---|
 | **MyDevTools** | `src/MyDevTools` | Windows 桌面小工具集（WinForms，.NET 10，AOT 发布） |
 | **GitDiffTool** | `src/GitDiffTool` | 独立版 Git 差异查看 / 提交工具（WinForms + WebView2 + Monaco，AOT 发布） |
-| **GitDiffTool.Vsix** | `src/GitDiffTool.Vsix` |  Visual Studio 2026 插件版 Git 差异查看 / 提交工具（与独立版共用前端） |
+| **GitCommitAi.Vsix** | `src/GitCommitAi.Vsix` | Visual Studio 2026 插件：在原生 Git 更改页注入「AI写日志」按钮 |
 
 ---
 
@@ -21,7 +21,7 @@
 - **时间戳**：Unix 时间戳与日期时间互转
 - **URL 编解码**：URL 编码/解码，按行处理、默认解码
 
-其他特性：单实例（再次启动自动唤起已开窗口）、窗口位置/大小记忆、粘贴后自动执行。
+其他特性：单实例（再次启动自动唤起已开窗口）、窗口位置/大小记忆、记住上次选中的工具页、粘贴后自动执行。
 
 ## 2. GitDiffTool（独立版）
 
@@ -36,29 +36,15 @@
 
 技术要点：WinForms + `WebView2Aot` 内嵌 WebView2，前端页面与 Monaco DiffEditor 以 `web.zip` 形式内嵌，通过 `gitdiff.internal` 虚拟主机加载。要求系统已安装 Microsoft Edge WebView2 Runtime。
 
-## 3. GitDiffTool.Vsix（Visual Studio 2026 插件）
+## 3. GitCommitAi.Vsix（Visual Studio 2026 插件）
 
-把同一套 Git 差异查看能力嵌入 Visual Studio 2026：左侧是工具窗口，右侧用编辑器文档标签展示差异。
+只做一件事：在 Visual Studio 原生「Git 更改」页的「全部提交 / 修改」行最右侧注入一个「AI写日志」按钮。
 
-入口：**工具 → GitDiffTool**，打开「GitDiff 更改」工具窗口（首次可拖到左侧停靠，VS 会记住位置）。
+- 点击后按暂存区 diff 与历史提交风格调用 OpenAI 兼容接口生成中文提交日志，直接填入原生提交消息框（不自动提交），进度/结果显示在 VS 状态栏
+- 打开解决方案时后台自动加载，定时检查 Git 更改窗口，窗口/页面重建后自动补注入按钮
+- 模型配置与独立版相同（`%APPDATA%\GitDiffTool\ai.json` 或 `~/.qoder/settings.json`）
 
-左侧「GitDiff 更改」（真实 git）：
-
-- 自动定位当前解决方案所在 git 仓库（无解决方案时回落到上次仓库），不提供切换仓库
-- 暂存 / 更改文件树；文件行悬停图标：未暂存为 **撤回（↩，需确认）+ 加号（＋，暂存）**，已暂存为 **减号（－，取消暂存）**
-- 提交框、全部提交、AI 写日志
-- 顶部：分支显示、刷新、**拉取 / 推送 / 同步**（同步 = 先 pull 再 push）
-- 自动刷新：监听到工作区文件或 `.git/index` `HEAD` `refs` 变化后自动更新列表与差异
-
-右侧「GitDiff 差异 - 文件名」文档标签：
-
-- 始终只使用**一个**差异文档标签，点其他文件直接替换内容
-- 工作树侧（索引 ↔ 工作树）可直接编辑、Ctrl+S 保存，保存时保留原文件编码（UTF-8/BOM/GB18030）与换行符；未保存自动标记并前置于暂存/提交等操作
-- 摘要块列表 + 逐块「暂存区块 / 丢弃区块（二次确认）/ 取消暂存区块」+ 转到源文件
-- 工具栏：全部暂存、全部撤消（整文件丢弃工作区改动，二次确认；未跟踪文件会删除）、并排/行内切换、上一处/下一处
-- 文档停靠/切换标签时 WebView 自动重建，不丢内容
-
-技术要点：.NET Framework 4.8 WPF + VSSDK 18；通过自定义编辑器工厂（`IVsEditorFactory`）注册 `.gdt` 虚拟差异文档并用 DTE 打开为编辑器文档标签；前端直接嵌入 `src\GitDiffTool\Assets\web.zip`，与独立版共用同一套 HTML/CSS/JS。
+技术要点：.NET Framework 4.8 WPF + VSSDK 18；`ProvideAutoLoad(SolutionExists)` 后台加载；通过 `IVsWindowFrame` 取原生 Git 工具窗口 `ToolWindowPane.Content`，在 WPF 可视化树中定位 `actionsGrid` 插入按钮并右对齐。
 
 ---
 
@@ -85,7 +71,7 @@
 环境要求：
 
 - .NET 10 SDK（MyDevTools、GitDiffTool）
-- Visual Studio 2026 + .NET Framework 4.8 开发组件（GitDiffTool.Vsix；net48）
+- Visual Studio 2026 + .NET Framework 4.8 开发组件（GitCommitAi.Vsix；net48）
 - Microsoft Edge WebView2 Runtime（运行时）
 
 ```powershell
@@ -93,17 +79,17 @@
 dotnet publish src\MyDevTools\MyDevTools.csproj -c Release -r win-x64
 dotnet publish src\GitDiffTool\GitDiffTool.csproj -c Release -r win-x64
 
-# VS 插件：用 VS 2026 自带的 MSBuild 构建（生成 bin\Debug\net48\GitDiffTool.Vsix.vsix）
+# VS 插件：用 VS 2026 自带的 MSBuild 构建（生成 bin\Debug\net48\GitCommitAi.Vsix.vsix）
 & "D:\Program Files\Microsoft Visual Studio\18\Professional\MSBuild\Current\Bin\MSBuild.exe" `
-  src\GitDiffTool.Vsix\GitDiffTool.Vsix.csproj /t:Build /p:Configuration=Debug
+  src\GitCommitAi.Vsix\GitCommitAi.Vsix.csproj /t:Build /p:Configuration=Debug
 
 # 安装 VSIX（需先关闭 VS）
 & "D:\Program Files\Microsoft Visual Studio\18\Professional\Common7\IDE\VSIXInstaller.exe" `
-  src\GitDiffTool.Vsix\bin\Debug\net48\GitDiffTool.Vsix.vsix
+  src\GitCommitAi.Vsix\bin\Debug\net48\GitCommitAi.Vsix.vsix
 ```
 
-> 注意：前端源码在 `src\GitDiffTool\Assets\web\`，两个项目都通过内嵌的 `Assets\web.zip` 使用它。
-> 修改前端后需重新打包 `web.zip` 再构建对应项目：
+> 注意：前端源码在 `src\GitDiffTool\Assets\web\`，独立版 GitDiffTool 通过内嵌的 `Assets\web.zip` 使用它。
+> 修改前端后需重新打包 `web.zip` 再构建独立版：
 > `Compress-Archive -Path src\GitDiffTool\Assets\web\* -DestinationPath src\GitDiffTool\Assets\web.zip -Force`
 
 ## 目录结构
@@ -115,5 +101,5 @@ src/
   GitDiffTool/           # 独立版 GitDiffTool
     Assets/web/          # 共用前端（HTML/CSS/JS + Monaco 静态资源）
     Assets/web.zip       # 上述前端的压缩包（内嵌到程序集）
-  GitDiffTool.Vsix/      # VS 2026 插件（与独立版共用 Assets/web.zip）
+  GitCommitAi.Vsix/      # VS 2026 插件：原生 Git 更改页「AI写日志」按钮
 ```

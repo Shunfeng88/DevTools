@@ -13,7 +13,10 @@ internal static class Ui
             DetectUrls = false,
             Dock = DockStyle.Fill,
             Font = Theme.MonoFont,
-            ScrollBars = RichTextBoxScrollBars.None,
+            // 滚动条样式一次定型，之后不再修改 ScrollBars 属性（会重建句柄），显隐交给 ShowScrollBar
+            ScrollBars = allowScrollBars
+                ? (wordWrap ? RichTextBoxScrollBars.Vertical : RichTextBoxScrollBars.Both)
+                : RichTextBoxScrollBars.None,
             WordWrap = wordWrap,
             BorderStyle = BorderStyle.None,
             ReadOnly = readOnly,
@@ -97,19 +100,17 @@ internal static class Ui
             var charWidth = TextRenderer.MeasureText("0000000000", box.Font).Width / 10.0;
             var neededWidth = (int)(maxChars * charWidth) + 6;
             needV = neededHeight > client.Height;
-            var availWidth = client.Width - (needV ? SystemInformation.VerticalScrollBarWidth : 0);
-            needH = neededWidth > availWidth;
-            if (needH)
-            {
-                needV = neededHeight > client.Height - SystemInformation.HorizontalScrollBarHeight;
-            }
+            needH = neededWidth > client.Width;
         }
-        var wanted = needV && needH ? RichTextBoxScrollBars.Both
-            : needV ? RichTextBoxScrollBars.Vertical
-            : needH ? RichTextBoxScrollBars.Horizontal
-            : RichTextBoxScrollBars.None;
-        if (box.ScrollBars != wanted) box.ScrollBars = wanted;
+        ShowScrollBar(box.Handle, SbVert, needV);
+        ShowScrollBar(box.Handle, SbHorz, needH);
     }
+
+    private const int SbHorz = 0;
+    private const int SbVert = 1;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
 
     public static void OnPaste(TextBoxBase box, Action action)
     {
@@ -226,6 +227,35 @@ internal static class Ui
     }
 }
 
+internal sealed class MouseWheelRedirector : IMessageFilter
+{
+    private const int WmMouseWheel = 0x020A;
+
+    public bool PreFilterMessage(ref Message m)
+    {
+        if (m.Msg != WmMouseWheel) return false;
+        if (m.HWnd == IntPtr.Zero) return false;
+        var lp = m.LParam.ToInt64();
+        var point = new Point(unchecked((short)(lp & 0xFFFF)), unchecked((short)((lp >> 16) & 0xFFFF)));
+        var underHwnd = WindowFromPoint(point);
+        if (underHwnd == IntPtr.Zero || underHwnd == m.HWnd) return false;
+        var target = Control.FromHandle(underHwnd);
+        if (target == null) return false;
+        if (target is TextBoxBase || target is TreeView)
+        {
+            SendMessage(underHwnd, WmMouseWheel, m.WParam, m.LParam);
+            return true;
+        }
+        return false;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+}
+
 internal sealed class PasteAwareTextBox : TextBox
 {
     [Browsable(false)]
@@ -245,6 +275,15 @@ internal sealed class PasteAwareTextBox : TextBox
 
 internal sealed class PasteAwareRichTextBox : RichTextBox
 {
+    private const int WmMouseWheel = 0x020A;
+    private const int WmPaste = 0x0302;
+    private const uint EmGetScrollPos = 0x4DD;
+    private const uint EmSetScrollPos = 0x4DE;
+    private const double PixelsPerWheelNotch = 60;
+
+    private System.Windows.Forms.Timer? _scrollTimer;
+    private double _scrollTarget;
+
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Action? Pasted { get; set; }
@@ -255,13 +294,95 @@ internal sealed class PasteAwareRichTextBox : RichTextBox
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WmMouseWheel && (ModifierKeys & Keys.Shift) == 0)
+        {
+            var delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta != 0 && TrySmoothWheel(delta))
+            {
+                return;
+            }
+        }
         base.WndProc(ref m);
         var pasted = Pasted;
-        if (m.Msg == 0x0302 && pasted != null && IsHandleCreated)
+        if (m.Msg == WmPaste && pasted != null && IsHandleCreated)
         {
             BeginInvoke(pasted);
         }
     }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _scrollTimer?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private bool TrySmoothWheel(int delta)
+    {
+        if (!IsHandleCreated) return false;
+        if (_scrollTimer == null || !_scrollTimer.Enabled)
+        {
+            _scrollTarget = GetScrollY();
+        }
+        _scrollTarget -= delta / 120.0 * PixelsPerWheelNotch;
+        if (_scrollTarget < 0) _scrollTarget = 0;
+        if (_scrollTimer == null)
+        {
+            _scrollTimer = new System.Windows.Forms.Timer { Interval = 15 };
+            _scrollTimer.Tick += (_, _) => OnScrollTick();
+        }
+        if (!_scrollTimer.Enabled) _scrollTimer.Start();
+        return true;
+    }
+
+    private void OnScrollTick()
+    {
+        var current = GetScrollY();
+        var remaining = _scrollTarget - current;
+        if (Math.Abs(remaining) < 1.5)
+        {
+            _scrollTimer?.Stop();
+            return;
+        }
+        var step = (int)Math.Round(remaining * 0.35);
+        if (step == 0) step = Math.Sign(remaining);
+        var wanted = Math.Max(0, current + step);
+        SetScrollY(wanted);
+        var actual = GetScrollY();
+        if (actual != wanted)
+        {
+            _scrollTarget = actual;
+        }
+        if (Math.Abs(_scrollTarget - actual) < 1)
+        {
+            _scrollTimer?.Stop();
+        }
+    }
+
+    private int GetScrollY()
+    {
+        var pt = new Point32();
+        SendMessageRef(Handle, EmGetScrollPos, IntPtr.Zero, ref pt);
+        return pt.Y;
+    }
+
+    private void SetScrollY(int y)
+    {
+        var pt = new Point32 { Y = y };
+        SendMessageRef(Handle, EmSetScrollPos, IntPtr.Zero, ref pt);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point32
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageRef(IntPtr hWnd, uint msg, IntPtr wParam, ref Point32 pt);
 }
 
 internal sealed class RoundButton : Button
