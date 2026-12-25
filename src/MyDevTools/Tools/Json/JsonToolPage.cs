@@ -26,6 +26,10 @@ public sealed class JsonToolPage : IToolPage
         private readonly Label _findInfo;
         private readonly Label _status;
         private string? _pendingText;
+        private JsonDocument? _doc;
+        private TextSelection? _textSel;
+        private TreeNode? _dblNode;
+        private int _dblTick;
         private string _findQuery = string.Empty;
         private bool _showTree = true;
 
@@ -47,6 +51,39 @@ public sealed class JsonToolPage : IToolPage
                 DrawMode = TreeViewDrawMode.OwnerDrawText,
             };
             _tree.DrawNode += DrawTreeNode;
+            _tree.NodeMouseClick += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    _tree.SelectedNode = e.Node;
+                }
+            };
+            _tree.MouseClick += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                // 第三次点击系统只发普通单击，靠与上次双击的间隔识别三击
+                var node = RowAt(e.Y);
+                var now = Environment.TickCount;
+                var wholeToken = node != null && node == _dblNode && now - _dblTick <= SystemInformation.DoubleClickTime;
+                if (wholeToken)
+                {
+                    SelectToken(node!, e.X, wholeToken: true);
+                }
+                else
+                {
+                    ClearTextSelection();
+                }
+            };
+            _tree.MouseDoubleClick += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                var node = RowAt(e.Y);
+                if (node == null || e.X < node.Bounds.X) return;
+                _dblNode = node;
+                _dblTick = Environment.TickCount;
+                SelectToken(node, e.X, wholeToken: false);
+            };
+            _tree.ContextMenuStrip = BuildTreeMenu();
             _treeButton = MakeViewButton("树形", () => SwitchResultView(true));
             _textButton = MakeViewButton("文本", () => SwitchResultView(false));
             var viewBar = new FlowLayoutPanel
@@ -131,7 +168,21 @@ public sealed class JsonToolPage : IToolPage
             Controls.Add(toolbar);
             Controls.Add(_status);
             SwitchResultView(true);
-            SetStatus("粘贴 JSON 后点「格式化校验」", false);
+            SetStatus("粘贴 JSON 后点「格式化校验」，树中双击可选中文本，Ctrl+C 复制", false);
+        }
+
+        private ContextMenuStrip BuildTreeMenu()
+        {
+            var menu = new ContextMenuStrip
+            {
+                Font = Theme.UiFont,
+                BackColor = Theme.Surface,
+                ForeColor = Theme.Text,
+                ShowImageMargin = false,
+            };
+            menu.Items.Add("复制值", null, (_, _) => CopyNodeValue(_tree.SelectedNode));
+            menu.Items.Add("复制 JSON", null, (_, _) => CopyNodeJson(_tree.SelectedNode));
+            return menu;
         }
 
         private void SwitchResultView(bool showTree)
@@ -156,6 +207,11 @@ public sealed class JsonToolPage : IToolPage
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (keyData == (Keys.Control | Keys.C) && _showTree && _tree.Focused)
+            {
+                CopyTextSelection();
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.F))
             {
                 ShowFindBar();
@@ -370,8 +426,11 @@ public sealed class JsonToolPage : IToolPage
             }
             try
             {
-                using var doc = JsonDocument.Parse(text);
+                var doc = JsonDocument.Parse(text);
+                _doc?.Dispose();
+                _doc = doc;
                 _pendingText = Serialize(doc.RootElement, indented);
+                ClearTextSelection();
                 _tree.BeginUpdate();
                 try
                 {
@@ -502,6 +561,9 @@ public sealed class JsonToolPage : IToolPage
 
         private readonly record struct NodePart(string Text, Color Color);
 
+        // Element 来自 _doc，树重建前 _doc 必须保持存活
+        private sealed record NodeData(NodePart[] Parts, string? Name, JsonElement Element);
+
         private static TreeNode BuildNode(JsonElement element, string? name)
         {
             var parts = new List<NodePart>();
@@ -509,12 +571,16 @@ public sealed class JsonToolPage : IToolPage
             {
                 parts.Add(new NodePart(name + ": ", name.StartsWith('[') ? Theme.SubText : Theme.JsonKey));
             }
+            TreeNode Make() => new TreeNode(string.Concat(parts.Select(p => p.Text)))
+            {
+                Tag = new NodeData(parts.ToArray(), name, element),
+            };
             switch (element.ValueKind)
             {
                 case JsonValueKind.Object:
                 {
                     parts.Add(new NodePart(element.EnumerateObject().Any() ? "{…}" : "{}", Theme.JsonBracket));
-                    var node = MakeNode(parts.ToArray());
+                    var node = Make();
                     foreach (var prop in element.EnumerateObject())
                     {
                         node.Nodes.Add(BuildNode(prop.Value, "\"" + prop.Name + "\""));
@@ -529,7 +595,7 @@ public sealed class JsonToolPage : IToolPage
                     {
                         parts.Add(new NodePart($" {count} rows", Theme.AccentJson));
                     }
-                    var node = MakeNode(parts.ToArray());
+                    var node = Make();
                     var index = 0;
                     foreach (var item in element.EnumerateArray())
                     {
@@ -539,56 +605,210 @@ public sealed class JsonToolPage : IToolPage
                 }
                 case JsonValueKind.String:
                     parts.Add(new NodePart(QuoteString(element.GetString() ?? string.Empty), Theme.JsonString));
-                    return MakeNode(parts.ToArray());
+                    return Make();
                 case JsonValueKind.Number:
                     parts.Add(new NodePart(element.GetRawText(), Theme.JsonNumber));
-                    return MakeNode(parts.ToArray());
+                    return Make();
                 case JsonValueKind.True:
                 case JsonValueKind.False:
                     parts.Add(new NodePart(element.GetRawText(), Theme.JsonKeyword));
-                    return MakeNode(parts.ToArray());
+                    return Make();
                 case JsonValueKind.Null:
                     parts.Add(new NodePart("null", Theme.SubText));
-                    return MakeNode(parts.ToArray());
+                    return Make();
                 default:
                     parts.Add(new NodePart(element.GetRawText(), Theme.Text));
-                    return MakeNode(parts.ToArray());
+                    return Make();
             }
         }
 
-        // Text 为完整拼接文本（供滚动宽度计算），Tag 为带颜色的分段数组
-        private static TreeNode MakeNode(NodePart[] parts)
+        private void CopyNodeValue(TreeNode? node)
         {
-            var text = string.Concat(parts.Select(p => p.Text));
-            return new TreeNode(text) { Tag = parts };
+            if (node?.Tag is not NodeData data) return;
+            var text = data.Element.ValueKind switch
+            {
+                JsonValueKind.String => data.Element.GetString(),
+                JsonValueKind.Object or JsonValueKind.Array => Serialize(data.Element, indented: true),
+                _ => data.Element.GetRawText(),
+            };
+            Ui.Copy(text);
+            SetStatus($"已复制{(data.Name == null ? "根节点" : " " + data.Name)} 的值", false);
+        }
+
+        private void CopyNodeJson(TreeNode? node)
+        {
+            if (node?.Tag is not NodeData data) return;
+            var isContainer = data.Element.ValueKind is JsonValueKind.Object or JsonValueKind.Array;
+            Ui.Copy(Serialize(data.Element, indented: isContainer));
+            SetStatus($"已复制{(data.Name == null ? "根节点" : " " + data.Name)} 的 JSON", false);
+        }
+
+        private readonly record struct TextSelection(TreeNode Node, int Start, int End);
+
+        private const TextFormatFlags TextFlags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+
+        private static int MeasureTextWidth(Graphics g, Font font, string text) =>
+            TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), TextFlags).Width;
+
+        private void SelectToken(TreeNode node, int x, bool wholeToken)
+        {
+            var data = node.Tag as NodeData;
+            var parts = data?.Parts ?? [new NodePart(node.Text, Theme.Text)];
+            using var g = _tree.CreateGraphics();
+            var font = _tree.Font;
+            int Width(string s) => MeasureTextWidth(g, font, s);
+            var (partIndex, charIndex) = HitTestParts(parts, x - node.Bounds.X, Width);
+            var (start, end) = TokenRange(node, data, parts, partIndex, charIndex, wholeToken);
+            _textSel = new TextSelection(node, start, end);
+            _tree.Invalidate();
+        }
+
+        private TreeNode? RowAt(int y)
+        {
+            for (var node = _tree.TopNode; node != null; node = node.NextVisibleNode)
+            {
+                if (y >= node.Bounds.Top && y < node.Bounds.Bottom)
+                {
+                    return node;
+                }
+            }
+            return null;
+        }
+
+        private static (int Part, int Char) HitTestParts(NodePart[] parts, int x, Func<string, int> width)
+        {
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var w = width(parts[i].Text);
+                if (x < w || i == parts.Length - 1)
+                {
+                    return (i, x < w ? LocateChar(parts[i].Text, x, width) : parts[i].Text.Length);
+                }
+                x -= w;
+            }
+            return (0, 0);
+        }
+
+        // 返回落在 x 处的字符下标（超出文本末尾时等于长度）
+        private static int LocateChar(string text, int x, Func<string, int> width)
+        {
+            var lo = 0;
+            var hi = text.Length;
+            while (lo < hi)
+            {
+                var mid = (lo + hi + 1) / 2;
+                if (width(text[..mid]) <= x)
+                {
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+            return lo;
+        }
+
+        // 双击选中键名或字符串值的内容，三击选中带引号的整个片段；落在引号、冒号或行尾空白处时选中整行
+        private static (int Start, int End) TokenRange(TreeNode node, NodeData? data, NodePart[] parts, int partIndex, int charIndex, bool wholeToken)
+        {
+            var whole = (0, node.Text.Length);
+            var partStart = 0;
+            for (var i = 0; i < partIndex; i++)
+            {
+                partStart += parts[i].Text.Length;
+            }
+            var length = parts[partIndex].Text.Length;
+            var valueIndex = data?.Name == null ? 0 : 1;
+            if (partIndex < valueIndex)
+            {
+                // 片段形如 "key":  或 [0]: ，首尾各去掉一层包裹和 ": "
+                return wholeToken ? (partStart, partStart + length - 2)
+                    : charIndex >= 1 && charIndex < length - 3 ? (partStart + 1, partStart + length - 3)
+                    : whole;
+            }
+            if (partIndex == valueIndex)
+            {
+                switch (data?.Element.ValueKind)
+                {
+                    case JsonValueKind.String:
+                        return wholeToken ? (partStart, partStart + length)
+                            : length > 2 && charIndex >= 1 && charIndex < length - 1 ? (partStart + 1, partStart + length - 1)
+                            : whole;
+                    case JsonValueKind.Number:
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                    case JsonValueKind.Null:
+                        return charIndex < length ? (partStart, partStart + length) : whole;
+                }
+            }
+            return whole;
+        }
+
+        private static int OffsetX(NodePart[] parts, int index, Func<string, int> width)
+        {
+            var x = 0;
+            foreach (var part in parts)
+            {
+                if (index <= part.Text.Length)
+                {
+                    return x + width(part.Text[..index]);
+                }
+                x += width(part.Text);
+                index -= part.Text.Length;
+            }
+            return x;
+        }
+
+        private void ClearTextSelection()
+        {
+            if (_textSel == null) return;
+            _textSel = null;
+            _tree.Invalidate();
+        }
+
+        private void CopyTextSelection()
+        {
+            if (_textSel is not { } sel) return;
+            Ui.Copy(sel.Node.Text.Substring(sel.Start, sel.End - sel.Start));
         }
 
         private void DrawTreeNode(object? sender, DrawTreeNodeEventArgs e)
         {
             var node = e.Node;
             if (node == null) return;
-            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
-            NodePart[] parts = node.Tag as NodePart[] ?? [new NodePart(node.Text, Theme.Text)];
+            var g = e.Graphics;
+            var font = _tree.Font;
+            int Width(string s) => MeasureTextWidth(g, font, s);
+            NodePart[] parts = node.Tag as NodeData is { } data ? data.Parts : [new NodePart(node.Text, Theme.Text)];
             var widths = new int[parts.Length];
             var total = 0;
             var textHeight = 0;
             for (var i = 0; i < parts.Length; i++)
             {
-                var size = TextRenderer.MeasureText(e.Graphics, parts[i].Text, _tree.Font, new Size(int.MaxValue, int.MaxValue), flags);
-                widths[i] = size.Width;
-                total += size.Width;
-                textHeight = Math.Max(textHeight, size.Height);
+                var w = Width(parts[i].Text);
+                widths[i] = w;
+                total += w;
+                textHeight = Math.Max(textHeight, TextRenderer.MeasureText(g, parts[i].Text, font, new Size(int.MaxValue, int.MaxValue), TextFlags).Height);
             }
-            var rowRect = new Rectangle(e.Bounds.X, e.Bounds.Y, total, e.Bounds.Height);
+            // 铺到控件右边缘，盖住 TreeView 原生选中底色在标签右侧露出的部分
+            var rowRect = new Rectangle(e.Bounds.X, e.Bounds.Y, Math.Max(total, _tree.ClientSize.Width - e.Bounds.X), e.Bounds.Height);
             using (var bg = new SolidBrush(node == _tree.SelectedNode ? Theme.AccentJsonLight : Theme.Surface))
             {
-                e.Graphics.FillRectangle(bg, rowRect);
+                g.FillRectangle(bg, rowRect);
             }
             var textY = e.Bounds.Y + (e.Bounds.Height - textHeight) / 2;
+            if (_textSel is { } sel && sel.Node == node)
+            {
+                var x1 = OffsetX(parts, sel.Start, Width);
+                var x2 = OffsetX(parts, sel.End, Width);
+                using var selBrush = new SolidBrush(Theme.TextSelect);
+                g.FillRectangle(selBrush, e.Bounds.X + x1, textY - 1, x2 - x1, textHeight + 2);
+            }
             var x = e.Bounds.X;
             for (var i = 0; i < parts.Length; i++)
             {
-                TextRenderer.DrawText(e.Graphics, parts[i].Text, _tree.Font, new Point(x, textY), parts[i].Color, flags);
+                TextRenderer.DrawText(g, parts[i].Text, font, new Point(x, textY), parts[i].Color, TextFlags);
                 x += widths[i];
             }
         }
@@ -744,7 +964,10 @@ public sealed class JsonToolPage : IToolPage
             _input.Clear();
             _output.Clear();
             _pendingText = null;
+            ClearTextSelection();
             _tree.Nodes.Clear();
+            _doc?.Dispose();
+            _doc = null;
             SetStatus(string.Empty, false);
         }
 

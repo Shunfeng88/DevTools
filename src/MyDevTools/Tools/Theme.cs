@@ -29,6 +29,7 @@ internal static class Theme
     public static readonly Color JsonNumber = Color.FromArgb(194, 65, 12);
     public static readonly Color JsonKeyword = Color.FromArgb(124, 58, 237);
     public static readonly Color JsonBracket = Color.FromArgb(100, 116, 139);
+    public static readonly Color TextSelect = Color.FromArgb(180, 213, 255);
 
     public static readonly Font UiFont = new("Microsoft YaHei UI", 10.5F);
     public static readonly Font UiBoldFont = new("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
