@@ -8,7 +8,7 @@ public sealed class MainForm : Form
 {
     private readonly NavBar _nav;
     private readonly Panel _content;
-    private readonly List<Control> _views = new();
+    private readonly List<Control?> _views;
     private int _currentIndex;
 
     public MainForm()
@@ -27,18 +27,9 @@ public sealed class MainForm : Form
         _nav.SetItems(ToolCatalog.Pages);
         _nav.SelectedIndexChanged += (_, _) => ShowPage(_nav.SelectedIndex);
 
+        // 工具页按需创建：只构造当前要显示的页，其余在首次切换到时再建
+        _views = new List<Control?>(new Control?[ToolCatalog.Pages.Count]);
         _content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
-        foreach (var page in ToolCatalog.Pages)
-        {
-            var view = page.CreateView();
-            view.Dock = DockStyle.Fill;
-            view.Padding = new Padding(16, 10, 16, 8);
-            view.BackColor = Theme.Back;
-            view.Visible = false;
-            _views.Add(view);
-            _content.Controls.Add(view);
-        }
-
         Controls.Add(_content);
         Controls.Add(_nav);
 
@@ -55,7 +46,20 @@ public sealed class MainForm : Form
         _currentIndex = index;
         for (var i = 0; i < _views.Count; i++)
         {
-            _views[i].Visible = i == index;
+            if (_views[i] is { } view)
+            {
+                view.Visible = i == index;
+            }
+        }
+        if (_views[index] == null)
+        {
+            var created = ToolCatalog.Pages[index].CreateView();
+            created.Dock = DockStyle.Fill;
+            created.Padding = new Padding(16, 10, 16, 8);
+            created.BackColor = Theme.Back;
+            _views[index] = created;
+            _content.Controls.Add(created);
+            created.Visible = true;
         }
         FocusCurrentInput();
     }
@@ -63,7 +67,7 @@ public sealed class MainForm : Form
     private void FocusCurrentInput()
     {
         if (!IsHandleCreated || _currentIndex < 0 || _currentIndex >= _views.Count) return;
-        var view = _views[_currentIndex];
+        if (_views[_currentIndex] is not { } view) return;
         BeginInvoke(() =>
         {
             var input = FindEditableTextBox(view);
